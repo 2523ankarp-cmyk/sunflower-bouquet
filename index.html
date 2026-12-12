@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunflower bouquet</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #e8dcc4; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+   #player {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    width: min(92vw, 420px);
+    text-align: center;
+    font-family: Georgia, serif;
+  }
+   #lyrics {
+    min-height: 2.6em;
+    margin-bottom: 8px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(40, 20, 0, 0.55);
+    color: #fff6d6;
+    font-size: 1.15rem;
+    line-height: 1.4;
+  audio { width: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="player">
+  <div id="lyrics">Press play to start</div>
+  <audio id="song" src="song.mp3.mp3" controls loop></audio>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const GOLDEN = Math.PI * (3 - Math.sqrt(5)); // about 137.5 degrees
+let W, H, u;
+
+// Seeded random numbers, so the bouquet looks identical every time
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  u = Math.min(H, W * 1.05); // one "unit" that everything scales from
+  draw();
+}
+window.addEventListener('resize', resize);
+
+// ---------- Background ----------
+function background() {
+  let g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#f3e9d6');
+  g.addColorStop(1, '#dcc7a1');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  const tableY = H - 0.1 * u;
+  g = ctx.createLinearGradient(0, tableY, 0, H);
+  g.addColorStop(0, '#9a6a40');
+  g.addColorStop(1, '#6b4426');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, tableY, W, H - tableY);
+
+  g = ctx.createRadialGradient(W / 2, H * 0.45, u * 0.3, W / 2, H * 0.45, Math.max(W, H) * 0.8);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(40,20,0,0.35)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ---------- Stem helpers ----------
+function qpt(p0, c, p2, t) {
+  const m = 1 - t;
+  return { x: m * m * p0.x + 2 * m * t * c.x + t * t * p2.x,
+           y: m * m * p0.y + 2 * m * t * c.y + t * t * p2.y };
+}
+function qtan(p0, c, p2, t) {
+  return Math.atan2(2 * (1 - t) * (c.y - p0.y) + 2 * t * (p2.y - c.y),
+                    2 * (1 - t) * (c.x - p0.x) + 2 * t * (p2.x - c.x));
+}
+
+// ---------- Leaf ----------
+function leaf(x, y, len, ang) {
+  const w = len * 0.38;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(len * 0.15, -w * 1.1, len * 0.7, -w * 0.9, len, 0);
+  ctx.bezierCurveTo(len * 0.7, w * 0.9, len * 0.15, w * 1.1, 0, 0);
+  const g = ctx.createLinearGradient(0, 0, len, 0);
+  g.addColorStop(0, '#2c5718');
+  g.addColorStop(1, '#6aa332');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(20,50,10,0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // veins
+  ctx.strokeStyle = 'rgba(205,235,130,0.55)';
+  ctx.lineWidth = Math.max(1, len * 0.012);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(len * 0.5, w * 0.05, len * 0.95, 0);
+  ctx.stroke();
+  ctx.lineWidth = Math.max(0.6, len * 0.006);
+  for (let k = 1; k <= 4; k++) {
+    const px = (len * k) / 5.5;
+    const reach = w * 0.7 * (1 - k / 6);
+    [-1, 1].forEach(s => {
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px + len * 0.12, s * reach);
+      ctx.stroke();
+    });
+  }
+  ctx.restore();
+}
+
+// ---------- Sunflower head ----------
+function drawHead(x, y, R, rot, sq, seed) {
+  const rand = rng(seed);
+  const discR = R * 0.4;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(1, sq); // squash the head so it looks turned away
+
+  // soft shadow behind the head
+  let g = ctx.createRadialGradient(R * 0.04, R * 0.08, R * 0.3, R * 0.04, R * 0.08, R * 1.08);
+  g.addColorStop(0, 'rgba(30,15,0,0.35)');
+  g.addColorStop(1, 'rgba(30,15,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(R * 0.04, R * 0.08, R * 1.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // three petal layers: back (dark) to front (bright)
+  const layers = [
+    { n: 22, len: R * 0.66, wid: R * 0.15, c0: '#a85a00', c1: '#de9100', off: 0.5 },
+    { n: 22, len: R * 0.64, wid: R * 0.16, c0: '#c97a00', c1: '#f2b200', off: 0.0 },
+    { n: 20, len: R * 0.56, wid: R * 0.15, c0: '#e09500', c1: '#ffd426', off: 0.25 }
+  ];
+  layers.forEach(L => {
+    for (let i = 0; i < L.n; i++) {
+      const a = ((i + L.off + (rand() - 0.5) * 0.3) / L.n) * Math.PI * 2;
+      const len = L.len * (0.86 + rand() * 0.26);
+      const wid = L.wid * (0.85 + rand() * 0.3);
+      const bend = (rand() - 0.5) * wid * 0.9;
+
+      ctx.save();
+      ctx.rotate(a);
+      ctx.translate(0, discR * 0.8);
+
+      // petal shape
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(wid * 1.1, len * 0.2, wid * 0.9 + bend, len * 0.75, bend, len);
+      ctx.bezierCurveTo(-wid * 0.9 + bend, len * 0.75, -wid * 1.1, len * 0.2, 0, 0);
+      ctx.closePath();
+      const pg = ctx.createLinearGradient(0, 0, 0, len);
+      pg.addColorStop(0, L.c0);
+      pg.addColorStop(0.55, L.c1);
+      pg.addColorStop(1, L.c1);
+      ctx.fillStyle = pg;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120,60,0,0.25)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      // petal veins
+      ctx.strokeStyle = 'rgba(110,55,0,0.35)';
+      ctx.lineWidth = Math.max(0.6, R * 0.006);
+      ctx.beginPath();
+      ctx.moveTo(0, len * 0.05);
+      ctx.quadraticCurveTo(bend * 0.5, len * 0.5, bend * 0.95, len * 0.93);
+      ctx.stroke();
+      [-1, 1].forEach(s => {
+        ctx.beginPath();
+        ctx.moveTo(0, len * 0.1);
+        ctx.quadraticCurveTo(s * wid * 0.35 + bend * 0.3, len * 0.5, bend * 0.8 + s * wid * 0.05, len * 0.85);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+  });
+
+  // shadow where petals meet the center
+  g = ctx.createRadialGradient(0, 0, discR * 0.9, 0, 0, discR * 1.4);
+  g.addColorStop(0, 'rgba(40,20,0,0.6)');
+  g.addColorStop(1, 'rgba(40,20,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, discR * 1.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // center disc base
+  g = ctx.createRadialGradient(0, 0, 0, 0, 0, discR);
+  g.addColorStop(0, '#4d5a1c');
+  g.addColorStop(0.2, '#3a2a0c');
+  g.addColorStop(0.75, '#2c1808');
+  g.addColorStop(1, '#5a3a10');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, discR * 1.02, 0, Math.PI * 2);
+  ctx.fill();
+
+  // seeds on the golden-angle spiral
+  const N = Math.min(1100, Math.round(R * 6.5));
+  const s = discR / Math.sqrt(N);
+  for (let i = 1; i <= N; i++) {
+    const f = Math.sqrt(i / N);
+    const r = discR * f * 0.98;
+    const a = i * GOLDEN;
+    let h, sat, l;
+    if (f < 0.2)      { h = 75;               sat = 38; l = 24 + rand() * 8; }   // green middle
+    else if (f > 0.8) { h = 32 + rand() * 8;  sat = 75; l = 34 + rand() * 14; }  // orange rim
+    else              { h = 26 + rand() * 6;  sat = 50; l = 12 + f * 14 + rand() * 8; } // brown
+    ctx.fillStyle = `hsl(${h},${sat}%,${l}%)`;
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(a) * r, Math.sin(a) * r, s, s * 0.7, a, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15,8,0,0.35)';
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+  }
+
+  // light from the top left, darker edge
+  g = ctx.createRadialGradient(-discR * 0.3, -discR * 0.35, discR * 0.1, 0, 0, discR * 1.05);
+  g.addColorStop(0, 'rgba(255,225,150,0.18)');
+  g.addColorStop(0.7, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.35)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, discR * 1.02, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// ---------- The bouquet ----------
+// a = lean angle from vertical, L = stem length, R = head radius (all as fractions of u)
+const flowers = [
+  { a: -0.78, L: 0.27, R: 0.125 },
+  { a:  0.82, L: 0.30, R: 0.135 },
+  { a: -0.40, L: 0.38, R: 0.150 },
+  { a:  0.34, L: 0.42, R: 0.155 },
+  { a: -0.02, L: 0.47, R: 0.160 }
+];
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  background();
+
+  const cx = W / 2;
+  const vt = H - 0.31 * u;   // vase mouth
+  const vb = H - 0.04 * u;   // vase bottom
+  const vh = vb - vt;
+  const mw = 0.085 * u;      // mouth half-width
+  const bw = 0.13 * u;       // belly half-width
+  const bb = 0.085 * u;      // base half-width
+  const rand = rng(11);
+
+  // vase shadow on the table
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 0.03 * u, vb, 0.15 * u, 0.025 * u, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // dark inside of the vase
+  ctx.fillStyle = '#14212a';
+  ctx.beginPath();
+  ctx.ellipse(cx, vt, mw, mw * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // work out where each flower goes
+  const items = flowers.map((f, i) => {
+    const base = { x: cx + (rand() * 2 - 1) * mw * 0.55, y: vt };
+    const head = { x: cx + Math.sin(f.a) * f.L * u, y: vt - Math.cos(f.a) * f.L * u };
+    const ctrl = { x: base.x + (head.x - base.x) * 0.1, y: base.y + (head.y - base.y) * 0.55 };
+    return { ...f, R: f.R * u, base, head, ctrl, i };
+  });
+
+  // stems
+  ctx.lineCap = 'round';
+  items.forEach(f => {
+    const w = Math.max(5, f.R * 0.13);
+    ctx.strokeStyle = '#2f5a1b';
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(f.base.x, f.base.y);
+    ctx.quadraticCurveTo(f.ctrl.x, f.ctrl.y, f.head.x, f.head.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(130,185,70,0.55)'; // highlight along the stem
+    ctx.lineWidth = w * 0.35;
+    ctx.beginPath();
+    ctx.moveTo(f.base.x - w * 0.18, f.base.y);
+    ctx.quadraticCurveTo(f.ctrl.x - w * 0.18, f.ctrl.y, f.head.x - w * 0.18, f.head.y);
+    ctx.stroke();
+  });
+
+  // leaves (two per stem, on alternating sides)
+  items.forEach(f => {
+    [0.28, 0.5].forEach((t, k) => {
+      const side = (f.i + k) % 2 === 0 ? 1 : -1;
+      const p = qpt(f.base, f.ctrl, f.head, t);
+      const ang = qtan(f.base, f.ctrl, f.head, t) + side * 1.1;
+      leaf(p.x, p.y, f.R * (0.95 + rand() * 0.25), ang);
+    });
+  });
+
+  // vase body
+  ctx.beginPath();
+  ctx.moveTo(cx - mw, vt);
+  ctx.bezierCurveTo(cx - mw * 0.9, vt + vh * 0.25, cx - bw, vt + vh * 0.3, cx - bw, vt + vh * 0.58);
+  ctx.bezierCurveTo(cx - bw, vt + vh * 0.9, cx - bb, vb - vh * 0.02, cx - bb, vb);
+  ctx.lineTo(cx + bb, vb);
+  ctx.bezierCurveTo(cx + bb, vb - vh * 0.02, cx + bw, vt + vh * 0.9, cx + bw, vt + vh * 0.58);
+  ctx.bezierCurveTo(cx + bw, vt + vh * 0.3, cx + mw * 0.9, vt + vh * 0.25, cx + mw, vt);
+  ctx.closePath();
+  const vg = ctx.createLinearGradient(cx - bw, 0, cx + bw, 0);
+  vg.addColorStop(0, '#2f4a5c');
+  vg.addColorStop(0.3, '#8db0c4');
+  vg.addColorStop(0.45, '#6f95aa');
+  vg.addColorStop(1, '#26404f');
+  ctx.fillStyle = vg;
+  ctx.fill();
+
+  // shine on the vase
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(cx - bw * 0.45, vt + vh * 0.55, bw * 0.08, vh * 0.28, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // front lip of the vase
+  ctx.strokeStyle = '#c4dae6';
+  ctx.lineWidth = Math.max(2, 0.006 * u);
+  ctx.beginPath();
+  ctx.ellipse(cx, vt, mw, mw * 0.2, 0, 0, Math.PI);
+  ctx.stroke();
+
+  // flower heads: smaller first, bigger on top
+  items.slice().sort((a, b) => a.R - b.R).forEach(f => {
+    drawHead(f.head.x, f.head.y, f.R, Math.PI / 2 + f.a * 0.25, 1 - Math.abs(f.a) * 0.3, f.i * 97 + 5);
+  });
+}
+// Each line has a start time in seconds and the text to show
+const lyrics = [
+  { t: 0,  text: "" },
+  { t: 3,  text: "Yes, yes i love u" },
+  { t: 7, text: "It's so easy to say" },
+  { t: 10, text: "and to do <3" }
+];
+
+const audio = document.getElementById('song');
+const lyricsBox = document.getElementById('lyrics');
+let currentLine = -1;
+
+audio.addEventListener('timeupdate', () => {
+  let idx = -1;
+  for (let i = 0; i < lyrics.length; i++) {
+    if (audio.currentTime >= lyrics[i].t) idx = i;
+  }
+  if (idx !== currentLine) {
+    currentLine = idx;
+    lyricsBox.textContent = idx === -1 ? "Press play to start" : lyrics[idx].text;
+  }
+});
+resize();
+</script>
+</body>
+</html>
